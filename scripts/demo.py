@@ -9,7 +9,7 @@ import time
 
 import httpx
 
-from app.config import DB_PATH, PORT
+from app.config import DB_PATH, PORT, now
 
 BASE_URL = f"http://localhost:{PORT}"
 PAUSE_SECONDS = 6  # stay under the free tier's requests-per-minute limit
@@ -18,6 +18,14 @@ SCENARIOS = {
     "happy path: check + book": [
         "היי, אני צריכה תור לרופאת משפחה מחר בבוקר",
         "את התור הראשון שהצעת בבקשה. שמי דנה לוי, טלפון 0501234567",
+    ],
+    "pick by position + name and phone in one message": [
+        "אני צריכה תור לרופאת משפחה ביום רביעי בבוקר",
+        "השנייה. שמי עמית לוי, 0541234567",
+    ],
+    "time that already passed": [
+        # earlier today when possible (the original bug), otherwise yesterday
+        "תקבע לי תור אצל ד״ר כהן היום ב-8 בבוקר" if now().hour >= 9 else "תקבע לי תור אצל ד״ר כהן אתמול ב-10 בבוקר",
     ],
     "missing phone across two turns": [
         "תקבע לי תור אצל ד״ר כהן מחר ב-9:30, השם שלי אבי כץ",

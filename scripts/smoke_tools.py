@@ -56,6 +56,12 @@ def main():
         {"practitioner_or_specialty": "רופאת משפחה", "date": friday.isoformat()})
     run("pediatrician 15:00-17:00 (outside hours -> no slots)", "check_availability",
         {"practitioner_or_specialty": "רופא ילדים", "date": work_day.isoformat(), "time_from": "15:00", "time_to": "17:00"})
+    if now().hour >= 1:
+        out = run(f"today, window already passed (00:00-{now().hour - 1:02d}:00)", "check_availability",
+                  {"practitioner_or_specialty": "כהן", "date": now().date().isoformat(),
+                   "time_from": "00:00", "time_to": f"{now().hour - 1:02d}:00"})
+        first = out["data"]["alternatives"][0]["start_time"]
+        print(f"             first alternative {first} is after now: {first > tools.iso(now())}")
     run(f"past date {past_day}", "check_availability",
         {"practitioner_or_specialty": "כהן", "date": past_day.isoformat()})
 

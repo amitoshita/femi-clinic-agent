@@ -77,6 +77,12 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversation_id: conversationId, message: text }),
       });
+      if (response.status === 404) {  // server no longer knows this conversation (e.g. data was reset)
+        conversationId = null;
+        loading.remove();
+        addMessage("השיחה הקודמת אינה זמינה עוד (המערכת אותחלה). אפשר לכתוב את הבקשה מההתחלה.", "agent");
+        return;
+      }
       if (!response.ok) throw new Error(response.status);
       const data = await response.json();
       conversationId = data.conversation_id;

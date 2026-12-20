@@ -153,7 +153,9 @@ def free_slots(conn, practitioner_id: int, day: date) -> list[datetime]:
 
 
 def nearest_free_slots(conn, practitioners: list[dict], around: datetime, limit: int = 3) -> list[dict]:
-    """Up to `limit` free slots closest to `around` (same day onwards, within the booking horizon)."""
+    """Up to `limit` free slots closest to `around` (same day onwards, within the booking horizon).
+    A past `around` is moved to now, so later slots today come first."""
+    around = max(around, now())
     around = min(around, datetime.combine(last_bookable_day(), time.max))  # don't search beyond the horizon
     candidates = []
     day = max(around.date(), now().date())
@@ -249,10 +251,22 @@ def check_availability(args: CheckAvailabilityArgs, ctx: ToolContext | None = No
             return result("success", f"נמצאו {count} תורים פנויים ב{fmt_day(day)}",
                           **name, practitioners=found, slots_found=count)
 
-        # The query worked, there is just nothing free -> success with alternatives.
-        reason = "המרפאה סגורה בימי שישי ושבת" if day.weekday() in CLOSED_WEEKDAYS else "אין תורים פנויים במועד שביקשת"
+        # The query worked, there is just nothing free -> success with the precise reason + alternatives.
+        reason = _empty_reason(conn, matches, day, t_from, t_to)
         return result("success", f"{reason}. אלה המועדים הפנויים הקרובים.", **name, practitioners=[], slots_found=0,
                       alternatives=nearest_free_slots(conn, matches, around))
+
+
+def _empty_reason(conn, practitioners: list[dict], day: date, t_from: time, t_to: time) -> str:
+    """Why a valid query found nothing. Same order as slot_problem(): closed / passed / not working / taken."""
+    if day.weekday() in CLOSED_WEEKDAYS:
+        return "המרפאה סגורה בימי שישי ושבת"
+    in_window = [s for p in practitioners for s in working_slots(conn, p["id"], day) if t_from <= s.time() <= t_to]
+    if not in_window:
+        return "אין קבלת קהל בשעות שביקשת ביום הזה"
+    if all(s <= now() for s in in_window):
+        return "השעות שביקשת היום כבר עברו"
+    return "כל התורים בשעות שביקשת תפוסים"
 
 
 # ---------- tool 2: book_appointment ----------
@@ -282,7 +296,7 @@ def book_appointment(args: BookAppointmentArgs, ctx: ToolContext | None = None) 
 
         # 2) Did the patient ask for / see this exact time? The LLM must not pick a substitute on its own.
         if ctx and ctx.conversation_text is not None and not _time_mentioned(start, ctx.conversation_text):
-            return result("needs_info", f"יש לשאול את המטופל אם {fmt(start)} מתאים לו, לפני הקביעה",
+            return result("needs_info", f"יש לוודא מול המטופל שהמועד {fmt(start)} מתאים, לפני הקביעה",
                           missing_fields=["patient_confirmation"], practitioner_name=practitioner["name"])
 
         # 3) Do we have valid patient details?

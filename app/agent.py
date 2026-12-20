@@ -30,7 +30,7 @@ client = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY or "missing", max_ret
 
 def run_agent(conversation_id: str | None, user_text: str) -> tuple[str, str]:
     """Handle one user turn. Returns (conversation_id, reply)."""
-    if not conversation_id or not db.conversation_exists(conversation_id):
+    if conversation_id is None:  # an unknown id is rejected in main.py, never silently replaced
         conversation_id = str(uuid.uuid4())
         db.create_conversation(conversation_id, timestamp())
 

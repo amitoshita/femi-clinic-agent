@@ -2,14 +2,14 @@
 import re
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.action_log import get_actions, get_metrics
 from app.agent import run_agent
 from app.config import PORT
-from app.db import init_db
+from app.db import conversation_exists, init_db
 from app.tools import normalize_phone
 
 STATIC = Path(__file__).parent.parent / "static"
@@ -45,6 +45,10 @@ class ChatResponse(BaseModel):
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(request: ChatRequest) -> ChatResponse:
     # Plain `def` (not async): FastAPI runs it in a thread pool, so the blocking LLM call is fine.
+    if request.conversation_id and not conversation_exists(request.conversation_id):
+        # E.g. the DB was reseeded while the chat tab stayed open. Starting a fresh conversation silently
+        # would answer "השנייה" with no context, so tell the client instead.
+        raise HTTPException(404, "conversation not found")
     conversation_id, reply = run_agent(request.conversation_id, request.message)
     return ChatResponse(conversation_id=conversation_id, reply=reply)
 
