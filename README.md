@@ -148,4 +148,4 @@ X שעות.
 | מקרה קצה: טלפון חסר, נאסף בהודעה נוספת | ![missing phone](docs/screenshots/chat-missing-phone.png) |
 | מקרה קצה: השעה תפוסה, הצעת חלופות | ![slot taken](docs/screenshots/chat-slot-taken.png) |
 | לוח ניהול | ![admin](docs/screenshots/admin-overview.png) |
-| שורה פתוחה: הודעות המטופל, פרמטרים ותוצאה | ![admin expanded](docs/screenshots/admin-expanded-row.png) |
+| שורה פתוחה: המודל ניסה לקבוע 10:30 כשהמטופלת ביקשה 10:00, והקוד החזיר needs_info | ![admin expanded](docs/screenshots/admin-expanded-row.png) |
