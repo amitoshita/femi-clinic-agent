@@ -96,6 +96,19 @@ def main():
     run(f"patient typed '{hour}:{minute}' (no leading zero)", "book_appointment",
         {"practitioner_id": 1, "start_time": free[2], "patient_name": "מיכל שמש", "patient_phone": "0547654321"}, ctx=asked_short)
 
+    # Times in words. Free slots are re-read, since the bookings above took some.
+    with get_conn() as conn:
+        open_slots = [s for s in tools.free_slots(conn, 1, work_day)]
+    half, other_half = [s for s in open_slots if s.minute == 30][:2]
+    whole = next(s for s in open_slots if s.minute == 0)
+    word = lambda s: tools.HOUR_WORDS[s.hour % 12 or 12]
+    for text, slot in ((f"אפשר ב{word(half)} וחצי?", half),         # words, matches -> booked
+                       (f"אפשר ב{word(whole)}?", whole),            # words, matches -> booked
+                       (f"אפשר ב{word(other_half)}?", other_half)):  # said X:00, LLM books X:30 -> ask first
+        run(f"patient wrote '{text}', booking {slot:%H:%M}", "book_appointment",
+            {"practitioner_id": 1, "start_time": tools.iso(slot), "patient_name": "רון כהן", "patient_phone": "0541234567"},
+            ctx=ToolContext(conversation_text=text))
+
     print("\n== race condition: skip the pre-check, let UNIQUE(practitioner_id, start_time) catch it ==")
     original = tools.slot_problem
     tools.slot_problem = lambda *a: None

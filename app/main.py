@@ -1,14 +1,36 @@
-"""FastAPI app: chat API (+ chat page and admin dashboard in later milestones)."""
+"""FastAPI app: chat API, admin API, and the two HTML pages."""
+import re
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from app.action_log import get_actions, get_metrics
 from app.agent import run_agent
 from app.config import PORT
 from app.db import init_db
+from app.tools import normalize_phone
+
+STATIC = Path(__file__).parent.parent / "static"
 
 app = FastAPI(title="מרפאת השרון - booking agent")
 init_db()
 
+
+# ---------- pages ----------
+
+@app.get("/", include_in_schema=False)
+def chat_page():
+    return FileResponse(STATIC / "chat.html")
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_page():
+    return FileResponse(STATIC / "admin.html")
+
+
+# ---------- chat ----------
 
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
@@ -25,6 +47,44 @@ def chat(request: ChatRequest) -> ChatResponse:
     # Plain `def` (not async): FastAPI runs it in a thread pool, so the blocking LLM call is fine.
     conversation_id, reply = run_agent(request.conversation_id, request.message)
     return ChatResponse(conversation_id=conversation_id, reply=reply)
+
+
+# ---------- admin ----------
+
+@app.get("/api/metrics")
+def metrics() -> dict:
+    return get_metrics()
+
+
+@app.get("/api/actions")
+def actions() -> list[dict]:
+    # Logs keep real data (audit trail); the dashboard only ever sees masked phones.
+    return mask_phones(get_actions())
+
+
+@app.post("/api/dev/reset")
+def reset() -> dict:
+    from scripts.seed import seed  # dev-only helper
+
+    seed()
+    return {"ok": True}
+
+
+PHONE_RE = re.compile(r"(?:\+?972[\s-]?|0)5\d(?:[\s-]?\d){7}")
+
+
+def mask_phones(value):
+    """Recursively replace Israeli mobile numbers in any string: 0501234567 -> 050-***-4567."""
+    if isinstance(value, str):
+        def mask(match):
+            phone = normalize_phone(match.group())
+            return f"{phone[:3]}-***-{phone[-4:]}" if phone else match.group()
+        return PHONE_RE.sub(mask, value)
+    if isinstance(value, list):
+        return [mask_phones(v) for v in value]
+    if isinstance(value, dict):
+        return {k: mask_phones(v) for k, v in value.items()}
+    return value
 
 
 if __name__ == "__main__":  # python -m app.main  (port from .env)

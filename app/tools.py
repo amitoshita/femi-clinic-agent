@@ -313,9 +313,25 @@ def book_appointment(args: BookAppointmentArgs, ctx: ToolContext | None = None) 
                   start_time=iso(start), patient_name=name, patient_phone=phone)
 
 
+HOUR_WORDS = {1: "אחת", 2: "שתיים", 3: "שלוש", 4: "ארבע", 5: "חמש", 6: "שש", 7: "שבע", 8: "שמונה",
+              9: "תשע", 10: "עשר", 11: "אחת עשרה", 12: "שתיים עשרה"}
+
+
 def _time_mentioned(start: datetime, text: str) -> bool:
-    """True if '09:30' or '9:30' appears in what the patient typed or was shown."""
-    return f"{start:%H:%M}" in text or f"{start.hour}:{start:%M}" in text
+    """Did the patient type, or get shown, this time? Accepts '09:30', '9:30', 'ב-10', 'בעשר', 'בעשר וחצי'.
+
+    Anything we don't recognise returns False, which is safe: the agent just asks the patient to confirm.
+    """
+    if f"{start:%H:%M}" in text or re.search(rf"(?<!\d){start.hour}:{start:%M}", text):
+        return True
+    if start.minute not in (0, 30):
+        return False
+    h12 = start.hour % 12 or 12
+    hour = (rf"(?:ב-?|בשעה\s*|ל-?)(?:{start.hour}|{h12})(?![\d:/.])"         # "ב-10", "בשעה 14"
+            rf"|(?<![^\s\-])[בל]?{HOUR_WORDS[h12]}(?!\s*עשרה)(?!\w)")       # "בעשר", "בשתיים עשרה"
+    half = r"\s*וחצי"
+    pattern = rf"(?:{hour}){half}" if start.minute == 30 else rf"(?:{hour})(?!{half})"
+    return re.search(pattern, text) is not None
 
 
 # ---------- registry: the single place the agent learns about tools ----------

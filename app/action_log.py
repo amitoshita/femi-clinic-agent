@@ -40,7 +40,8 @@ def build_summary(args: dict, result: dict) -> str:
     if name := str(args.get("patient_name", "")).strip():
         parts.append(_short_name(name))
     if "slots_found" in data:
-        parts.append(f"{data['slots_found']} תורים פנויים")
+        n = data["slots_found"]
+        parts.append("תור פנוי אחד" if n == 1 else f"{n} תורים פנויים")
     if missing := data.get("missing_fields"):
         parts.append("חסר: " + ", ".join(FIELD_LABELS.get(f, f) for f in missing))
     if result.get("status") in ("failed", "error"):

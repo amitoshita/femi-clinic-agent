@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מרפאת השרון · לוח ניהול</title>
+<style>
+  :root { --bg: #f4f6f8; --card: #fff; --text: #1f2933; --muted: #6b7785; --border: #dde3ea; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--text); }
+  .page { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .card .label { color: var(--muted); font-size: 14px; }
+  .card .value { font-size: 32px; font-weight: 700; margin-top: 4px; }
+  .table-wrap { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: right; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: #f8fafc; font-weight: 600; }
+  tr.row { cursor: pointer; }
+  tr.row:hover { background: #f8fafc; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .success { background: #dcfce7; color: #166534; }
+  .failed { background: #fee2e2; color: #991b1b; }
+  .needs_info { background: #fef3c7; color: #92400e; }
+  .error { background: #991b1b; color: #fff; }
+  .helper { color: var(--muted); font-size: 12px; }
+  tr.details td { background: #fbfcfd; }
+  .details-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .details h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); }
+  .details ol { margin: 0; padding-inline-start: 20px; }
+  .details li.trigger { font-weight: 700; }
+  pre { margin: 0; padding: 10px; background: #f1f3f5; border-radius: 8px; font-size: 12px; direction: ltr; text-align: left; white-space: pre-wrap; word-break: break-word; }
+  pre.exception { background: #fee2e2; color: #991b1b; }
+  @media (max-width: 700px) { .cards, .details-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <h1>מרפאת השרון · לוח ניהול</h1>
+      <div class="muted">מתעדכן אוטומטית כל 3 שניות · <span id="updated"></span></div>
+    </div>
+    <a href="/">→ לצ'אט</a>
+  </header>
+
+  <div class="cards">
+    <div class="card"><div class="label">פניות (שיחות)</div><div class="value" id="inquiries">–</div></div>
+    <div class="card"><div class="label">פעולות שהושלמו</div><div class="value" id="completed">–</div></div>
+    <div class="card"><div class="label">כשלים</div><div class="value" id="failures">–</div></div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>תאריך ושעה</th><th>סוג פעולה</th><th>סטטוס</th><th>פרטים עסקיים</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  const ACTION_LABELS = {
+    check_availability: "בדיקת זמינות",
+    book_appointment: "קביעת תור",
+    list_practitioners: "רשימת מטפלים",
+    agent_error: "שגיאת סוכן",
+  };
+  const STATUS_LABELS = { success: "הצליח", failed: "נכשל", needs_info: "חסר מידע", error: "שגיאה" };
+
+  const expanded = new Set();  // row ids the admin opened; survives auto-refresh
+  let lastData = "";
+
+  // Small DOM helper. Always sets text via textContent, so logged user text can never inject HTML.
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === "text") node.textContent = value;
+      else node.setAttribute(key, value);
+    }
+    node.append(...children);
+    return node;
+  }
+
+  // Masked phones ("052-***-6543") contain neutral characters, so inside Hebrew text the browser
+  // reorders them. Wrapping them in an LTR isolate (U+2066 ... U+2069) keeps them readable.
+  const ltrPhones = (text) => text.replace(/\d{3}-\*{3}-\d{4}/g, (phone) => "\u2066" + phone + "\u2069");
+
+  function formatTime(iso) {  // "2026-12-21T14:03:27" -> "21/12 14:03:27"
+    const [date, time] = iso.split("T");
+    const [, month, day] = date.split("-");
+    return `${day}/${month} ${time}`;
+  }
+
+  function detailsRow(action) {
+    const messages = el("ol");
+    action.conversation_user_messages.forEach((text, i, all) => {
+      messages.append(el("li", { text: ltrPhones(text), class: i === all.length - 1 ? "trigger" : "" }));
+    });
+    const { exception, traceback, ...data } = action.result.data || {};
+    const resultPanel = el("div", {}, el("h3", { text: "תוצאה" }),
+      el("pre", { text: JSON.stringify({ ...action.result, data }, null, 2) }));
+    if (exception) {
+      resultPanel.append(el("h3", { text: "חריגה (לא נשלחה למודל)" }),
+        el("pre", { class: "exception", text: exception + (traceback ? "\n\n" + traceback : "") }));
+    }
+    const left = el("div", {},
+      el("h3", { text: "הודעות המטופל בשיחה עד לפעולה (המודגשת = ההודעה שהפעילה אותה)" }), messages,
+      el("h3", { text: "פרמטרים שהמודל שלח", style: "margin-top:12px" }),
+      el("pre", { text: JSON.stringify(action.args, null, 2) }),
+      el("div", { class: "muted", style: "margin-top:8px",
+                  text: `שיחה ${(action.conversation_id || "").slice(0, 8)} · ${action.latency_ms}ms` }));
+    const cell = el("td", { colspan: "4" }, el("div", { class: "details details-grid" }, left, resultPanel));
+    return el("tr", { class: "details" }, cell);
+  }
+
+  function render(actions) {
+    const tbody = document.getElementById("rows");
+    tbody.innerHTML = "";
+    if (!actions.length) {
+      tbody.append(el("tr", {}, el("td", { colspan: "4", class: "muted", text: "עדיין אין פעולות. התחילו שיחה בצ'אט." })));
+      return;
+    }
+    for (const action of actions) {
+      const type = el("td", { text: ACTION_LABELS[action.action_type] || action.action_type });
+      if (!action.is_business_action && action.action_type !== "agent_error") type.append(el("div", { class: "helper", text: "פעולת עזר" }));
+      const row = el("tr", { class: "row" },
+        el("td", { text: formatTime(action.created_at) }),
+        type,
+        el("td", {}, el("span", { class: `badge ${action.status}`, text: STATUS_LABELS[action.status] || action.status })),
+        el("td", { text: ltrPhones(action.summary || "") }));
+      row.addEventListener("click", () => {
+        expanded.has(action.id) ? expanded.delete(action.id) : expanded.add(action.id);
+        render(actions);
+      });
+      tbody.append(row);
+      if (expanded.has(action.id)) tbody.append(detailsRow(action));
+    }
+  }
+
+  async function refresh() {
+    try {
+      const [metrics, actions] = await Promise.all([
+        fetch("/api/metrics").then((r) => r.json()),
+        fetch("/api/actions").then((r) => r.json()),
+      ]);
+      document.getElementById("inquiries").textContent = metrics.inquiries;
+      document.getElementById("completed").textContent = metrics.completed_actions;
+      document.getElementById("failures").textContent = metrics.failures;
+      document.getElementById("updated").textContent = "עודכן " + new Date().toLocaleTimeString("he-IL");
+      const json = JSON.stringify(actions);
+      if (json !== lastData) {  // only re-render when something changed (keeps scroll/selection stable)
+        lastData = json;
+        render(actions);
+      }
+    } catch (err) {
+      document.getElementById("updated").textContent = "אין חיבור לשרת";
+    }
+  }
+
+  refresh();
+  setInterval(refresh, 3000);
+</script>
+</body>
+</html>

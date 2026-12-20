@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מרפאת השרון · זימון תורים</title>
+<style>
+  :root { --bg: #f4f6f8; --card: #fff; --text: #1f2933; --muted: #6b7785; --accent: #2f6fde; --user: #e3edff; --border: #dde3ea; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--text); }
+  .app { max-width: 720px; margin: 0 auto; height: 100vh; display: flex; flex-direction: column; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  h1 { font-size: 20px; margin: 0; }
+  header a, header button { font-size: 14px; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--border); background: var(--card); border-radius: 8px; padding: 6px 12px; }
+  #messages { flex: 1; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 80%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; line-height: 1.5; }
+  .user { align-self: flex-start; background: var(--user); }
+  .agent { align-self: flex-end; background: #f1f3f5; }
+  .loading { color: var(--muted); font-style: italic; }
+  form { display: flex; gap: 8px; margin-top: 12px; }
+  input { flex: 1; font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+  form button { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>מרפאת השרון · זימון תורים</h1>
+    <div>
+      <button id="new-chat" type="button">שיחה חדשה</button>
+      <a href="/admin">לוח ניהול ←</a>
+    </div>
+  </header>
+
+  <div id="messages"></div>
+
+  <form id="form">
+    <input id="input" placeholder="כתבו הודעה, למשל: אני צריכה תור לרופאת משפחה מחר" autocomplete="off" autofocus>
+    <button type="submit">שליחה</button>
+  </form>
+</div>
+
+<script>
+  const messagesEl = document.getElementById("messages");
+  const form = document.getElementById("form");
+  const input = document.getElementById("input");
+  const sendButton = form.querySelector("button");
+  let conversationId = null;  // returned by the server on the first message, sent back on every next one
+
+  function addMessage(text, cls) {
+    const el = document.createElement("div");
+    el.className = "msg " + cls;
+    el.textContent = text.replaceAll("**", "");  // textContent: never inject HTML from the model/user
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return el;
+  }
+
+  function greet() {
+    messagesEl.innerHTML = "";
+    addMessage("שלום! אני העוזר לזימון תורים של מרפאת השרון. במה אפשר לעזור?", "agent");
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    addMessage(text, "user");
+    const loading = addMessage("מקליד…", "agent loading");
+    sendButton.disabled = true;
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversation_id: conversationId, message: text }),
+      });
+      if (!response.ok) throw new Error(response.status);
+      const data = await response.json();
+      conversationId = data.conversation_id;
+      loading.remove();
+      addMessage(data.reply, "agent");
+    } catch (err) {
+      loading.remove();
+      addMessage("לא הצלחנו להתחבר לשרת. נסו שוב.", "agent");
+    } finally {
+      sendButton.disabled = false;
+      input.focus();
+    }
+  });
+
+  document.getElementById("new-chat").addEventListener("click", () => {
+    conversationId = null;
+    greet();
+    input.focus();
+  });
+
+  greet();
+</script>
+</body>
+</html>

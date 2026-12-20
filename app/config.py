@@ -14,6 +14,7 @@ DB_PATH = os.getenv("DB_PATH", "clinic.db")
 PORT = int(os.getenv("PORT", "8000"))
 
 TIMEZONE = ZoneInfo("Asia/Jerusalem")
+CLINIC_PHONE = "09-7654321"  # fake
 SLOT_MINUTES = 30
 BOOKING_HORIZON_DAYS = 30  # how far ahead patients may book
 MAX_AGENT_STEPS = 6  # guard against endless tool-call loops
