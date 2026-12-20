@@ -1,12 +1,15 @@
-"""Scripted conversations against the running API (happy path + edge cases).
+"""Scripted conversations against the running API (happy path + edge cases),
+then a check that the dashboard numbers match the database.
 
 Run the server first (python -m app.main), then:  python -m scripts.demo
 """
+import json
+import sqlite3
 import time
 
 import httpx
 
-from app.config import PORT
+from app.config import DB_PATH, PORT
 
 BASE_URL = f"http://localhost:{PORT}"
 PAUSE_SECONDS = 6  # stay under the free tier's requests-per-minute limit
@@ -57,10 +60,40 @@ def run_scenario(client: httpx.Client, title: str, turns: list[str]) -> None:
         time.sleep(PAUSE_SECONDS)
 
 
+def check_dashboard(client: httpx.Client) -> bool:
+    """Compare /api/metrics with counts queried straight from SQLite (not via METRICS_SQL)."""
+    api = client.get(f"{BASE_URL}/api/metrics").json()
+    db = sqlite3.connect(DB_PATH)
+    count = lambda sql: db.execute(sql).fetchone()[0]
+    logs = db.execute("SELECT action_type, status, is_business_action, result_json FROM action_logs").fetchall()
+
+    expected = {
+        "inquiries": count("SELECT COUNT(*) FROM conversations"),
+        "completed_actions": sum(1 for _, status, business, _ in logs if status == "success" and business),
+        "failures": sum(1 for _, status, business, _ in logs
+                        if status == "error" or (status == "failed" and business)),
+    }
+    # Every successful booking in the log must exist in the appointments table.
+    booked_ids = [json.loads(r)["data"]["appointment_id"] for t, s, _, r in logs if t == "book_appointment" and s == "success"]
+    missing = [i for i in booked_ids if not count(f"SELECT COUNT(*) FROM appointments WHERE id = {int(i)}")]
+
+    print("\n=== dashboard vs database ===")
+    ok = True
+    for key, value in expected.items():
+        passed = api[key] == value
+        ok &= passed
+        print(f"{'PASS' if passed else 'FAIL'}  {key}: dashboard={api[key]} database={value}")
+    print(f"{'PASS' if not missing else 'FAIL'}  {len(booked_ids)} logged bookings exist in appointments"
+          + (f" (missing ids: {missing})" if missing else ""))
+    return ok and not missing
+
+
 def main() -> None:
     with httpx.Client(timeout=120) as client:
         for title, turns in SCENARIOS.items():
             run_scenario(client, title, turns)
+        passed = check_dashboard(client)
+    raise SystemExit(0 if passed else 1)
 
 
 if __name__ == "__main__":
