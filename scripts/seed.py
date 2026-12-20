@@ -4,10 +4,11 @@ Run:  python -m scripts.seed
 Also called by POST /api/dev/reset.
 """
 import random
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from app.config import SLOT_MINUTES, now
+from app.config import now
 from app.db import get_conn, init_db
+from app.tools import working_slots
 
 SUN, MON, TUE, WED, THU = 6, 0, 1, 2, 3  # Python weekday numbers
 
@@ -29,20 +30,6 @@ FAKE_PATIENTS = [
 ]
 
 
-def _slots_for_day(hours, day: datetime) -> list[datetime]:
-    """All slot start times for one practitioner on one day."""
-    slots = []
-    for weekday, start, end in hours:
-        if weekday != day.weekday():
-            continue
-        t = datetime.combine(day.date(), datetime.strptime(start, "%H:%M").time())
-        end_dt = datetime.combine(day.date(), datetime.strptime(end, "%H:%M").time())
-        while t < end_dt:
-            slots.append(t)
-            t += timedelta(minutes=SLOT_MINUTES)
-    return slots
-
-
 def seed() -> None:
     with get_conn() as conn:
         for table in ("action_logs", "messages", "conversations", "appointments", "working_hours", "practitioners"):
@@ -62,17 +49,12 @@ def seed() -> None:
             )
 
         bookings = set()
-        # Predictable demo case: Dr. Cohen's 10:00 is taken on every working day in the next 14 days.
-        cohen_hours = PRACTITIONERS[0][3]
         for i in range(1, 15):
-            for slot in _slots_for_day(cohen_hours, today + timedelta(days=i)):
-                if slot.hour == 10 and slot.minute == 0:
-                    bookings.add((1, slot))
-        # Plus some random bookings for everyone.
-        for pid, _, _, hours in PRACTITIONERS:
-            for i in range(1, 15):
-                for slot in _slots_for_day(hours, today + timedelta(days=i)):
-                    if rng.random() < 0.15:
+            day = (today + timedelta(days=i)).date()
+            for pid, *_ in PRACTITIONERS:
+                for slot in working_slots(conn, pid, day):
+                    # Predictable demo case: Dr. Cohen's 10:00 is always taken; plus ~15% random bookings.
+                    if (pid == 1 and slot.hour == 10 and slot.minute == 0) or rng.random() < 0.15:
                         bookings.add((pid, slot))
 
         for pid, slot in sorted(bookings):

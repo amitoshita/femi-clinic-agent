@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS action_logs (
     conversation_id  TEXT,
     created_at       TEXT NOT NULL,
     action_type      TEXT NOT NULL,
+    is_business_action INTEGER NOT NULL,  -- 0 = read-only helper (not counted in "completed actions")
     status           TEXT NOT NULL,   -- success | failed | needs_info | error
     user_message     TEXT,
     args_json        TEXT,
