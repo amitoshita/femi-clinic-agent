@@ -35,6 +35,15 @@ SCENARIOS = {
         "אני רוצה תור אצל ד״ר כהן מחר ב-10:00. מיכל שמש, 054-7654321",
         "בסדר, אז את המועד הראשון שהצעת",
     ],
+    "insists on Saturday -> logged failure": [
+        "תקבע לי תור אצל ד״ר כהן בשבת הקרובה ב-10:00. דנה כהן, 0501112233",
+    ],
+    "practitioner not working that day": [
+        "מה פנוי אצל ד״ר לוי ביום שני הקרוב?",
+    ],
+    "English": [
+        "Hi, can I book a pediatrician tomorrow morning?",
+    ],
     "unknown specialty": [
         "אני צריך תור לקרדיולוג מחר",
     ],

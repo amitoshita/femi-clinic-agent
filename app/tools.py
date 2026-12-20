@@ -181,13 +181,27 @@ def slot_problem(conn, practitioner: dict, start: datetime) -> str | None:
     if start.minute % SLOT_MINUTES or start.second:
         return "תורים נקבעים בחלונות של 30 דקות (למשל 10:00 או 10:30)"
     if start not in working_slots(conn, practitioner["id"], start.date()):
-        return f"המועד מחוץ לשעות העבודה של {practitioner['name']}"
+        hours = hours_text(conn, practitioner["id"], start.weekday())
+        return (f"אין ל{practitioner['name']} קבלת קהל במועד הזה. "
+                + (f"שעות הקבלה ב{fmt_day(start.date())}: {hours}" if hours else f"ימי הקבלה: {hours_text(conn, practitioner['id'])}"))
     taken = conn.execute(
         "SELECT 1 FROM appointments WHERE practitioner_id = ? AND start_time = ?", (practitioner["id"], iso(start))
     ).fetchone()
     if taken:
         return "התור הזה כבר תפוס"
     return None
+
+
+def hours_text(conn, practitioner_id: int, weekday: int | None = None) -> str:
+    """Working hours as Hebrew text, Sunday first: 'ראשון 09:00-14:00, שלישי 09:00-14:00'.
+    With `weekday`, only that day and without the day name: '08:00-13:00, 16:00-19:00'."""
+    rows = conn.execute(
+        "SELECT weekday, start_time, end_time FROM working_hours WHERE practitioner_id = ?", (practitioner_id,)
+    ).fetchall()
+    rows = [r for r in rows if weekday is None or r["weekday"] == weekday]
+    rows.sort(key=lambda r: ((r["weekday"] + 1) % 7, r["start_time"]))  # Israeli week: Sunday first
+    day = (lambda r: "") if weekday is not None else (lambda r: HEB_DAYS[r["weekday"]] + " ")
+    return ", ".join(f"{day(r)}{r['start_time']}-{r['end_time']}" for r in rows)
 
 
 # ---------- tool 0 (helper): list_practitioners ----------
@@ -200,11 +214,7 @@ def list_practitioners(args: ListPractitionersArgs, ctx: ToolContext | None = No
     with get_conn() as conn:
         practitioners = all_practitioners(conn)
         for p in practitioners:
-            rows = conn.execute(
-                "SELECT weekday, start_time, end_time FROM working_hours WHERE practitioner_id = ?", (p["id"],)
-            ).fetchall()
-            rows.sort(key=lambda r: ((r["weekday"] + 1) % 7, r["start_time"]))  # Israeli week: Sunday first
-            p["working_hours"] = ", ".join(f"{HEB_DAYS[r['weekday']]} {r['start_time']}-{r['end_time']}" for r in rows)
+            p["working_hours"] = hours_text(conn, p["id"])
     return result("success", f"{len(practitioners)} מטפלים במרפאה", practitioners=practitioners)
 
 
@@ -263,7 +273,12 @@ def _empty_reason(conn, practitioners: list[dict], day: date, t_from: time, t_to
         return "המרפאה סגורה בימי שישי ושבת"
     in_window = [s for p in practitioners for s in working_slots(conn, p["id"], day) if t_from <= s.time() <= t_to]
     if not in_window:
-        return "אין קבלת קהל בשעות שביקשת ביום הזה"
+        if len(practitioners) > 1:
+            return "אין קבלת קהל בשעות שביקשת ביום הזה"
+        p = practitioners[0]
+        if not working_slots(conn, p["id"], day):
+            return f"אין ל{p['name']} קבלת קהל ב{fmt_day(day)}. ימי הקבלה: {hours_text(conn, p['id'])}"
+        return f"אין ל{p['name']} קבלת קהל בשעות שביקשת. שעות הקבלה ב{fmt_day(day)}: {hours_text(conn, p['id'], day.weekday())}"
     if all(s <= now() for s in in_window):
         return "השעות שביקשת היום כבר עברו"
     return "כל התורים בשעות שביקשת תפוסים"
