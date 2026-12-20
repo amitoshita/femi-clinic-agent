@@ -6,7 +6,7 @@ no matter what the LLM does.
 import json
 from datetime import datetime
 
-from app.config import TIMEZONE
+from app.config import timestamp
 from app.db import get_conn
 from app.tools import FIELD_LABELS
 
@@ -56,7 +56,7 @@ def log_action(*, conversation_id: str | None, action_type: str, is_business_act
             "user_message, args_json, result_json, summary, latency_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 conversation_id,
-                datetime.now(TIMEZONE).replace(tzinfo=None).isoformat(timespec="seconds"),
+                timestamp(),
                 action_type,
                 int(is_business_action),
                 result["status"],
@@ -67,3 +67,41 @@ def log_action(*, conversation_id: str | None, action_type: str, is_business_act
                 latency_ms,
             ),
         )
+
+
+# ---------- reading: metrics + activity (the dashboard's only data source) ----------
+
+# The single definition of the three dashboard metrics.
+METRICS_SQL = """
+SELECT
+    (SELECT COUNT(*) FROM conversations) AS inquiries,
+    (SELECT COUNT(*) FROM action_logs
+      WHERE status = 'success' AND is_business_action = 1) AS completed_actions,
+    (SELECT COUNT(*) FROM action_logs
+      WHERE status = 'error'                                   -- any crash: tool, helper or agent-level
+         OR (status = 'failed' AND is_business_action = 1)) AS failures
+"""
+
+
+def get_metrics() -> dict:
+    with get_conn() as conn:
+        return dict(conn.execute(METRICS_SQL).fetchone())
+
+
+def get_actions(limit: int = 200) -> list[dict]:
+    """Newest first. Each row carries the conversation's user messages up to that action,
+    so a booking triggered by "0501234567" still shows the original request."""
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM action_logs ORDER BY id DESC LIMIT ?", (limit,))]
+        for row in rows:
+            row["args"] = json.loads(row.pop("args_json") or "{}")
+            row["result"] = json.loads(row.pop("result_json") or "{}")
+            row["conversation_user_messages"] = [
+                json.loads(m["message_json"])["content"]
+                for m in conn.execute(
+                    "SELECT message_json FROM messages WHERE conversation_id = ? AND role = 'user' "
+                    "AND created_at <= ? ORDER BY id",
+                    (row["conversation_id"], row["created_at"]),
+                )
+            ]
+    return rows

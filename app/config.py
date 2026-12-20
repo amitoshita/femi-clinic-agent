@@ -9,7 +9,7 @@ load_dotenv()
 
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.8-flash")
 DB_PATH = os.getenv("DB_PATH", "clinic.db")
 
 TIMEZONE = ZoneInfo("Asia/Jerusalem")
@@ -21,3 +21,8 @@ MAX_AGENT_STEPS = 6  # guard against endless tool-call loops
 def now() -> datetime:
     """Current clinic-local time as a naive datetime (all DB times are naive local)."""
     return datetime.now(TIMEZONE).replace(tzinfo=None, second=0, microsecond=0)
+
+
+def timestamp() -> str:
+    """Clinic-local timestamp with seconds, used for messages and logs: '2026-12-20T14:03:27'."""
+    return datetime.now(TIMEZONE).replace(tzinfo=None).isoformat(timespec="seconds")

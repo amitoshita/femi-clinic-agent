@@ -46,6 +46,10 @@ def main():
                 {"practitioner_or_specialty": "ד\"ר כהן", "date": work_day.isoformat()})
     run("specialty 'פיזיותרפיסטית' (fuzzy match)", "check_availability",
         {"practitioner_or_specialty": "פיזיותרפיסטית", "date": work_day.isoformat()})
+    print("  ranking (match_practitioners):")
+    with get_conn() as conn:
+        for query in ("רופא ילדים", "רופאת משפחה", "ד\"ר לוי", "דיאטנית", "רופא"):
+            print(f"    {query!r:>14} -> {[p['name'] for p in tools.match_practitioners(conn, query)]}")
     run("unknown specialty 'קרדיולוג'", "check_availability",
         {"practitioner_or_specialty": "קרדיולוג", "date": work_day.isoformat()})
     run(f"Friday {friday} (clinic closed)", "check_availability",
@@ -94,8 +98,12 @@ def main():
     run("unknown tool", "cancel_everything", {})
     original = TOOLS["list_practitioners"].func
     TOOLS["list_practitioners"].func = lambda args: 1 / 0
-    run("tool raises an exception", "list_practitioners", {})
+    out = run("tool raises an exception", "list_practitioners", {})
     TOOLS["list_practitioners"].func = original
+    with get_conn() as conn:
+        logged = conn.execute("SELECT result_json FROM action_logs ORDER BY id DESC LIMIT 1").fetchone()[0]
+    print("             LLM sees:   ", out)
+    print("             log stores: ", logged[:110], "...")
 
     print("\n== action_logs (what the dashboard will show) ==")
     with get_conn() as conn:

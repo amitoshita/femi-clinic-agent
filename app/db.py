@@ -1,4 +1,5 @@
 """SQLite access: schema + a tiny connection helper. No ORM on purpose."""
+import json
 import sqlite3
 from contextlib import contextmanager
 
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE TABLE IF NOT EXISTS messages (
     id              INTEGER PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    role            TEXT NOT NULL,    -- user | assistant | tool
     message_json    TEXT NOT NULL,
     created_at      TEXT NOT NULL
 );
@@ -76,3 +78,30 @@ def get_conn():
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+
+
+# ---------- conversations & messages ----------
+
+def create_conversation(conversation_id: str, created_at: str) -> None:
+    with get_conn() as conn:
+        conn.execute("INSERT INTO conversations (id, created_at) VALUES (?, ?)", (conversation_id, created_at))
+
+
+def conversation_exists(conversation_id: str) -> bool:
+    with get_conn() as conn:
+        return conn.execute("SELECT 1 FROM conversations WHERE id = ?", (conversation_id,)).fetchone() is not None
+
+
+def save_message(conversation_id: str, message: dict, created_at: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO messages (conversation_id, role, message_json, created_at) VALUES (?, ?, ?, ?)",
+            (conversation_id, message["role"], json.dumps(message, ensure_ascii=False), created_at),
+        )
+
+
+def load_messages(conversation_id: str) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT message_json FROM messages WHERE conversation_id = ? ORDER BY id",
+                            (conversation_id,)).fetchall()
+    return [json.loads(r["message_json"]) for r in rows]

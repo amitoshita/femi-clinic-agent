@@ -7,6 +7,7 @@ so the audit trail never depends on the LLM "remembering" to report anything.
 """
 import json
 import time
+import traceback
 
 from pydantic import ValidationError
 
@@ -19,12 +20,15 @@ def execute_tool(name: str, raw_args: str | dict | None, *, conversation_id: str
     started = time.perf_counter()
     tool = TOOLS.get(name)
     args: dict = {}
+    logged = None
     try:
         # LLMs send arguments as a JSON string.
         args = json.loads(raw_args or "{}") if isinstance(raw_args, str) else (raw_args or {})
         outcome = _run(name, args)
     except Exception as exc:  # a bug or DB problem must never crash the agent loop
-        outcome = result("error", "שגיאה פנימית בביצוע הפעולה", exception=f"{type(exc).__name__}: {exc}")
+        outcome = result("error", "שגיאה פנימית בביצוע הפעולה")  # what the LLM sees: no internals
+        logged = result("error", outcome["message"], exception=f"{type(exc).__name__}: {exc}",
+                        traceback=traceback.format_exc(limit=3))  # what the dashboard sees
 
     log_action(
         conversation_id=conversation_id,
@@ -32,7 +36,7 @@ def execute_tool(name: str, raw_args: str | dict | None, *, conversation_id: str
         is_business_action=tool.is_business_action if tool else False,
         user_message=user_message,
         args=args if isinstance(args, dict) else {"raw": args},
-        result=outcome,
+        result=logged or outcome,
         latency_ms=round((time.perf_counter() - started) * 1000),
     )
     return outcome

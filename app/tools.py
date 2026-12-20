@@ -100,7 +100,8 @@ def match_practitioners(conn, query: str) -> list[dict]:
 
     Fuzzy on purpose but simple: words are compared by their first 4 letters, so
     'פיזיותרפיסטית' matches 'פיזיותרפיה' and 'רופא' matches 'רופאת'.
-    The practitioners matching the most words win (can be more than one, e.g. 'רופא').
+    Candidates are ranked by how many query words they match; only the top score wins.
+    'רופא ילדים' -> pediatrician only (2 matches vs 1). A real tie ('רופא') returns both.
     """
     practitioners = all_practitioners(conn)
     query = query.strip()
