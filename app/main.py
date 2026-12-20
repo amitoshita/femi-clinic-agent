@@ -4,18 +4,24 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.action_log import get_actions, get_metrics
 from app.agent import run_agent
 from app.config import PORT
-from app.db import conversation_exists, init_db
+from app.db import conversation_exists, get_conn, init_db
 from app.tools import normalize_phone
 
 STATIC = Path(__file__).parent.parent / "static"
 
 app = FastAPI(title="מרפאת השרון - booking agent")
 init_db()
+with get_conn() as conn:
+    has_data = conn.execute("SELECT 1 FROM practitioners").fetchone() is not None
+if not has_data:  # first run without `python -m scripts.seed`
+    from scripts.seed import seed
+
+    seed()
 
 
 # ---------- pages ----------
@@ -34,7 +40,7 @@ def admin_page():
 
 class ChatRequest(BaseModel):
     conversation_id: str | None = None
-    message: str
+    message: str = Field(min_length=1, max_length=2000)  # empty/huge input never reaches the LLM
 
 
 class ChatResponse(BaseModel):

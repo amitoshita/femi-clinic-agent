@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Callable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import BOOKING_HORIZON_DAYS, SLOT_MINUTES, TIMEZONE, now
 from app.db import get_conn
@@ -29,6 +29,12 @@ FIELD_LABELS = {"patient_name": "שם מלא", "patient_phone": "טלפון ני
 class ToolContext:
     """Server-side facts passed to tools. Unlike tool arguments, the LLM cannot change these."""
     conversation_text: str | None = None  # everything the patient typed or was shown; None = not called from a chat
+
+
+class ToolArgs(BaseModel):
+    """Base for all tool argument models. Some providers send numbers where we expect strings
+    (practitioner id 1, a phone as an int), so coerce them instead of rejecting the call."""
+    model_config = ConfigDict(coerce_numbers_to_str=True)
 
 
 def result(status: str, message: str, **data) -> dict:
@@ -206,7 +212,7 @@ def hours_text(conn, practitioner_id: int, weekday: int | None = None) -> str:
 
 # ---------- tool 0 (helper): list_practitioners ----------
 
-class ListPractitionersArgs(BaseModel):
+class ListPractitionersArgs(ToolArgs):
     pass
 
 
@@ -220,7 +226,7 @@ def list_practitioners(args: ListPractitionersArgs, ctx: ToolContext | None = No
 
 # ---------- tool 1: check_availability ----------
 
-class CheckAvailabilityArgs(BaseModel):
+class CheckAvailabilityArgs(ToolArgs):
     practitioner_or_specialty: str = Field(
         description="Practitioner name, specialty (e.g. 'רופא ילדים') or practitioner id")
     date: str = Field(description="Date to check, YYYY-MM-DD")
@@ -236,6 +242,8 @@ def check_availability(args: CheckAvailabilityArgs, ctx: ToolContext | None = No
     t_to = parse_time(args.time_to) if args.time_to else time.max
     if t_from is None or t_to is None:
         return result("failed", "שעה לא תקינה (נדרש HH:MM)")
+    if t_from > t_to:
+        return result("failed", "טווח שעות לא תקין: שעת ההתחלה אחרי שעת הסיום")
 
     with get_conn() as conn:
         matches = match_practitioners(conn, args.practitioner_or_specialty)
@@ -286,7 +294,7 @@ def _empty_reason(conn, practitioners: list[dict], day: date, t_from: time, t_to
 
 # ---------- tool 2: book_appointment ----------
 
-class BookAppointmentArgs(BaseModel):
+class BookAppointmentArgs(ToolArgs):
     practitioner_id: int = Field(description="Practitioner id (from list_practitioners / check_availability)")
     start_time: str = Field(description="Slot start, local time, YYYY-MM-DDTHH:MM")
     patient_name: str = Field("", description="Patient full name, as given by the user")

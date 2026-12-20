@@ -62,6 +62,10 @@ def main():
                    "time_from": "00:00", "time_to": f"{now().hour - 1:02d}:00"})
         first = out["data"]["alternatives"][0]["start_time"]
         print(f"             first alternative {first} is after now: {first > tools.iso(now())}")
+    run("inverted time range 14:00-10:00", "check_availability",
+        {"practitioner_or_specialty": "כהן", "date": work_day.isoformat(), "time_from": "14:00", "time_to": "10:00"})
+    run("numbers instead of strings (some providers send practitioner 1 as int)", "check_availability",
+        {"practitioner_or_specialty": 1, "date": work_day.isoformat()})
     run(f"past date {past_day}", "check_availability",
         {"practitioner_or_specialty": "כהן", "date": past_day.isoformat()})
 

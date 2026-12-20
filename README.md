@@ -40,7 +40,7 @@ python -m scripts.smoke_tools   # בודק את הכלים ישירות, בלי 
 | `PORT` | `8000` | |
 | `DB_PATH` | `clinic.db` | |
 
-איפוס הנתונים: `python -m scripts.seed`, או `POST /api/dev/reset`.
+איפוס הנתונים: `python -m scripts.seed`, או `POST /api/dev/reset`. אם ה-DB ריק, השרת יוצר את נתוני הדמו בעצמו בהפעלה הראשונה.
 
 ## מבנה
 

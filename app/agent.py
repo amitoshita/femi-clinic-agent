@@ -50,13 +50,15 @@ def run_agent(conversation_id: str | None, user_text: str) -> tuple[str, str]:
             return conversation_id, _agent_error(conversation_id, user_text, f"LLM API error: {type(exc).__name__}: {exc}")
 
         reply = response.choices[0].message
+        if not reply.tool_calls and not reply.content:
+            return conversation_id, _agent_error(conversation_id, user_text, "LLM returned an empty reply")
         # model_dump keeps provider-specific fields (Gemini's thought signatures) that must be sent back as-is.
         assistant_message = reply.model_dump(exclude_none=True)
         messages.append(assistant_message)
         _save(conversation_id, assistant_message)
 
         if not reply.tool_calls:
-            return conversation_id, reply.content or FRIENDLY_ERROR
+            return conversation_id, reply.content
 
         # The model may request several tools at once; answer each one, matched by its tool_call_id.
         for call in reply.tool_calls:
