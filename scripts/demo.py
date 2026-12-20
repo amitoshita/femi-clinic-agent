@@ -1,13 +1,15 @@
 """Scripted conversations against the running API (happy path + edge cases).
 
-Run the server first, then:  python -m scripts.demo
-Set DEMO_URL if the server is not on http://localhost:8000.
+Run the server first (python -m app.main), then:  python -m scripts.demo
 """
-import os
+import time
 
 import httpx
 
-BASE_URL = os.getenv("DEMO_URL", "http://localhost:8000")
+from app.config import PORT
+
+BASE_URL = f"http://localhost:{PORT}"
+PAUSE_SECONDS = 6  # stay under the free tier's requests-per-minute limit
 
 SCENARIOS = {
     "happy path: check + book": [
@@ -21,6 +23,12 @@ SCENARIOS = {
     "slot taken -> pick an alternative": [
         "אני רוצה תור אצל ד״ר כהן מחר ב-10:00. מיכל שמש, 054-7654321",
         "בסדר, אז את המועד הראשון שהצעת",
+    ],
+    "unknown specialty": [
+        "אני צריך תור לקרדיולוג מחר",
+    ],
+    "relative date: next Tuesday": [
+        "מה פנוי אצל רופא הילדים ביום שלישי הבא אחרי 12?",
     ],
     "Friday (clinic closed)": [
         "יש תור אצל הדיאטן ביום שישי הקרוב?",
@@ -40,6 +48,7 @@ def run_scenario(client: httpx.Client, title: str, turns: list[str]) -> None:
         body = response.json()
         conversation_id = body["conversation_id"]
         print(f"👤 {text}\n🤖 {body['reply']}\n")
+        time.sleep(PAUSE_SECONDS)
 
 
 def main() -> None:

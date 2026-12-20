@@ -9,8 +9,9 @@ load_dotenv()
 
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.8-flash")
+LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
 DB_PATH = os.getenv("DB_PATH", "clinic.db")
+PORT = int(os.getenv("PORT", "8000"))
 
 TIMEZONE = ZoneInfo("Asia/Jerusalem")
 SLOT_MINUTES = 30

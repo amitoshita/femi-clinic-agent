@@ -21,7 +21,14 @@ from app.db import get_conn
 
 CLOSED_WEEKDAYS = {4, 5}  # Friday, Saturday
 HEB_DAYS = ["שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון"]  # indexed by date.weekday()
-FIELD_LABELS = {"patient_name": "שם מלא", "patient_phone": "טלפון נייד", "practitioner_id": "מטפל", "start_time": "מועד"}
+FIELD_LABELS = {"patient_name": "שם מלא", "patient_phone": "טלפון נייד", "practitioner_id": "מטפל", "start_time": "מועד",
+                "patient_confirmation": "אישור המטופל למועד"}
+
+
+@dataclass
+class ToolContext:
+    """Server-side facts passed to tools. Unlike tool arguments, the LLM cannot change these."""
+    conversation_text: str | None = None  # everything the patient typed or was shown; None = not called from a chat
 
 
 def result(status: str, message: str, **data) -> dict:
@@ -187,7 +194,7 @@ class ListPractitionersArgs(BaseModel):
     pass
 
 
-def list_practitioners(args: ListPractitionersArgs) -> dict:
+def list_practitioners(args: ListPractitionersArgs, ctx: ToolContext | None = None) -> dict:
     with get_conn() as conn:
         practitioners = all_practitioners(conn)
         for p in practitioners:
@@ -209,7 +216,7 @@ class CheckAvailabilityArgs(BaseModel):
     time_to: str = Field("", description="Optional latest time, HH:MM")
 
 
-def check_availability(args: CheckAvailabilityArgs) -> dict:
+def check_availability(args: CheckAvailabilityArgs, ctx: ToolContext | None = None) -> dict:
     day = parse_date(args.date)
     if day is None:
         return result("failed", "תאריך לא תקין (נדרש YYYY-MM-DD)")
@@ -225,9 +232,11 @@ def check_availability(args: CheckAvailabilityArgs) -> dict:
                           valid_options=all_practitioners(conn))
 
         around = datetime.combine(day, t_from)
+        # Name for the dashboard summary when the query resolved to a single practitioner.
+        name = {"practitioner_name": matches[0]["name"]} if len(matches) == 1 else {}
         if day < now().date() or day > last_bookable_day():
             reason = "התאריך כבר עבר" if day < now().date() else f"ניתן לקבוע תורים עד {BOOKING_HORIZON_DAYS} יום מראש"
-            return result("failed", reason, alternatives=nearest_free_slots(conn, matches, around))
+            return result("failed", reason, **name, alternatives=nearest_free_slots(conn, matches, around))
 
         found = []
         for p in matches:
@@ -238,11 +247,11 @@ def check_availability(args: CheckAvailabilityArgs) -> dict:
         count = sum(len(f["slots"]) for f in found)
         if found:
             return result("success", f"נמצאו {count} תורים פנויים ב{fmt_day(day)}",
-                          practitioners=found, slots_found=count)
+                          **name, practitioners=found, slots_found=count)
 
         # The query worked, there is just nothing free -> success with alternatives.
         reason = "המרפאה סגורה בימי שישי ושבת" if day.weekday() in CLOSED_WEEKDAYS else "אין תורים פנויים במועד שביקשת"
-        return result("success", f"{reason}. אלה המועדים הפנויים הקרובים.", practitioners=[], slots_found=0,
+        return result("success", f"{reason}. אלה המועדים הפנויים הקרובים.", **name, practitioners=[], slots_found=0,
                       alternatives=nearest_free_slots(conn, matches, around))
 
 
@@ -255,7 +264,7 @@ class BookAppointmentArgs(BaseModel):
     patient_phone: str = Field("", description="Patient mobile phone, as given by the user")
 
 
-def book_appointment(args: BookAppointmentArgs) -> dict:
+def book_appointment(args: BookAppointmentArgs, ctx: ToolContext | None = None) -> dict:
     start = parse_datetime(args.start_time)
     if start is None:
         return result("failed", "מועד לא תקין (נדרש YYYY-MM-DDTHH:MM)")
@@ -271,7 +280,12 @@ def book_appointment(args: BookAppointmentArgs) -> dict:
             return result("failed", problem, practitioner_name=practitioner["name"],
                           alternatives=nearest_free_slots(conn, [practitioner], start))
 
-        # 2) Do we have valid patient details?
+        # 2) Did the patient ask for / see this exact time? The LLM must not pick a substitute on its own.
+        if ctx and ctx.conversation_text is not None and not _time_mentioned(start, ctx.conversation_text):
+            return result("needs_info", f"יש לשאול את המטופל אם {fmt(start)} מתאים לו, לפני הקביעה",
+                          missing_fields=["patient_confirmation"], practitioner_name=practitioner["name"])
+
+        # 3) Do we have valid patient details?
         name = args.patient_name.strip()
         phone = normalize_phone(args.patient_phone)
         problems = {}
@@ -283,7 +297,7 @@ def book_appointment(args: BookAppointmentArgs) -> dict:
             return result("needs_info", "חסרים פרטים לקביעת התור: " + ", ".join(problems.values()),
                           missing_fields=list(problems), practitioner_name=practitioner["name"])
 
-        # 3) Book. The UNIQUE constraint catches a race between the check above and this insert.
+        # 4) Book. The UNIQUE constraint catches a race between the check above and this insert.
         try:
             cursor = conn.execute(
                 "INSERT INTO appointments (practitioner_id, patient_name, patient_phone, start_time, created_at) "
@@ -299,11 +313,16 @@ def book_appointment(args: BookAppointmentArgs) -> dict:
                   start_time=iso(start), patient_name=name, patient_phone=phone)
 
 
+def _time_mentioned(start: datetime, text: str) -> bool:
+    """True if '09:30' or '9:30' appears in what the patient typed or was shown."""
+    return f"{start:%H:%M}" in text or f"{start.hour}:{start:%M}" in text
+
+
 # ---------- registry: the single place the agent learns about tools ----------
 
 @dataclass
 class Tool:
-    func: Callable[[BaseModel], dict]
+    func: Callable[[BaseModel, ToolContext | None], dict]
     args_model: type[BaseModel]
     description: str
     is_business_action: bool = True  # False = read-only helper, logged but not counted as a "completed action"
@@ -321,7 +340,8 @@ TOOLS: dict[str, Tool] = {
     ),
     "book_appointment": Tool(
         book_appointment, BookAppointmentArgs,
-        "Book an appointment. Requires practitioner_id, start_time, patient full name and Israeli mobile phone.",
+        "Book an appointment. Requires practitioner_id, start_time, patient full name and Israeli mobile phone. "
+        "start_time must be exactly the time the patient asked for or explicitly agreed to - never a substitute you chose.",
     ),
 }
 

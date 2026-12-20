@@ -20,12 +20,12 @@ from app.action_log import log_action
 from app.config import LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, MAX_AGENT_STEPS, timestamp
 from app.executor import execute_tool
 from app.prompts import build_system_prompt
-from app.tools import ListPractitionersArgs, list_practitioners, openai_tool_specs, result
+from app.tools import ListPractitionersArgs, ToolContext, list_practitioners, openai_tool_specs, result
 
 FRIENDLY_ERROR = "מצטערים, נתקלנו בתקלה זמנית. אפשר לנסות שוב בעוד רגע או להתקשר למרפאה."
 
 # max_retries=0: we do our own single, visible retry below.
-client = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY or "missing", max_retries=0, timeout=60)
+client = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY or "missing", max_retries=0, timeout=30)
 
 
 def run_agent(conversation_id: str | None, user_text: str) -> tuple[str, str]:
@@ -41,6 +41,7 @@ def run_agent(conversation_id: str | None, user_text: str) -> tuple[str, str]:
     # The practitioner list goes into the prompt (not a logged action - it's context, like the date).
     practitioners = list_practitioners(ListPractitionersArgs())["data"]["practitioners"]
     messages = [{"role": "system", "content": build_system_prompt(practitioners)}, *history, user_message]
+    ctx = ToolContext(conversation_text=_visible_text(messages))
 
     for _ in range(MAX_AGENT_STEPS):
         try:
@@ -60,12 +61,20 @@ def run_agent(conversation_id: str | None, user_text: str) -> tuple[str, str]:
         # The model may request several tools at once; answer each one, matched by its tool_call_id.
         for call in reply.tool_calls:
             outcome = execute_tool(call.function.name, call.function.arguments,
-                                   conversation_id=conversation_id, user_message=user_text)
+                                   conversation_id=conversation_id, user_message=user_text, ctx=ctx)
             tool_message = {"role": "tool", "tool_call_id": call.id, "content": json.dumps(outcome, ensure_ascii=False)}
             messages.append(tool_message)
             _save(conversation_id, tool_message)
 
     return conversation_id, _agent_error(conversation_id, user_text, f"Reached the {MAX_AGENT_STEPS}-step limit")
+
+
+def _visible_text(messages: list[dict]) -> str:
+    """What the patient actually typed or saw: user messages + final assistant replies (not tool traffic)."""
+    return "\n".join(
+        m.get("content") or "" for m in messages
+        if m["role"] == "user" or (m["role"] == "assistant" and not m.get("tool_calls"))
+    )
 
 
 def _call_llm(messages: list[dict]):
@@ -74,7 +83,7 @@ def _call_llm(messages: list[dict]):
     try:
         return client.chat.completions.create(model=LLM_MODEL, messages=messages, tools=openai_tool_specs())
     except retryable:
-        time.sleep(3)
+        time.sleep(5)
         return client.chat.completions.create(model=LLM_MODEL, messages=messages, tools=openai_tool_specs())
 
 

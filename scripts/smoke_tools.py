@@ -8,7 +8,7 @@ from app import tools
 from app.config import BOOKING_HORIZON_DAYS, now
 from app.db import get_conn
 from app.executor import execute_tool
-from app.tools import CLOSED_WEEKDAYS, TOOLS, normalize_phone
+from app.tools import CLOSED_WEEKDAYS, TOOLS, ToolContext, normalize_phone
 from scripts.seed import seed
 
 
@@ -19,8 +19,8 @@ def next_day(predicate):
     return day
 
 
-def run(label, tool, args):
-    out = execute_tool(tool, args, conversation_id="smoke", user_message=label)
+def run(label, tool, args, ctx=None):
+    out = execute_tool(tool, args, conversation_id="smoke", user_message=label, ctx=ctx)
     print(f"[{out['status']:<10}] {label}\n             -> {out['message']}")
     if alts := out["data"].get("alternatives"):
         print("             alternatives:", ", ".join(f"{a['practitioner_name']} {a['display']}" for a in alts))
@@ -86,6 +86,15 @@ def main():
         {"practitioner_id": 1, "start_time": f"{far_day.isoformat()}T09:00", "patient_name": "אבי כץ", "patient_phone": "0521112233"})
     run("unknown practitioner_id 99", "book_appointment",
         {"practitioner_id": 99, "start_time": free[1], "patient_name": "אבי כץ", "patient_phone": "0521112233"})
+
+    print("\n== confirmation guard: only book a time the patient asked for or was shown ==")
+    asked_10 = ToolContext(conversation_text="אני רוצה תור מחר ב-10:00")
+    run("patient asked 10:00, LLM tries a substitute", "book_appointment",
+        {"practitioner_id": 1, "start_time": free[2], "patient_name": "מיכל שמש", "patient_phone": "0547654321"}, ctx=asked_10)
+    hour, minute = int(free[2][11:13]), free[2][14:16]
+    asked_short = ToolContext(conversation_text=f"אפשר ב-{hour}:{minute}?")
+    run(f"patient typed '{hour}:{minute}' (no leading zero)", "book_appointment",
+        {"practitioner_id": 1, "start_time": free[2], "patient_name": "מיכל שמש", "patient_phone": "0547654321"}, ctx=asked_short)
 
     print("\n== race condition: skip the pre-check, let UNIQUE(practitioner_id, start_time) catch it ==")
     original = tools.slot_problem
